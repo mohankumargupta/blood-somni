@@ -1,0 +1,13 @@
+namespace blood_parser
+
+pub struct Chip {
+    pub name: str,
+    pub rust_target: str,
+    pub xtensa: bool,
+    pub riscv: bool,
+}
+
+pub struct Context {
+    pub chip: Chip,
+    pub options: Set<str>,
+}

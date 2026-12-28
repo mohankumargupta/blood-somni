@@ -1,0 +1,46 @@
+namespace blood_parser
+
+pub enum Value {
+    Text(str),
+    Bool(bool),
+}
+
+@derive(Copy, Show)
+pub enum RenderError {
+    UnknownField { at: Location },
+    UnknownFunction { at: Location },
+    ExpectedBool { at: Location },
+    ExpectedText { at: Location },
+}
+
+pub fn evaluate(
+    expression: Expression,
+    context: Context,
+    at: Location,
+) -> Value fails { RenderError } {
+    match expression {
+        Expression.Field(fields) => evaluate_field(fields, context, at)?,
+        Expression.Call { name, argument } => {
+            if name == "option" {
+                Value.Bool(context.options.contains(argument))
+            } else {
+                fail RenderError.UnknownFunction { at }
+            }
+        }
+    }
+}
+
+priv fn evaluate_field(
+    fields: Vec<str>,
+    context: Context,
+    at: Location,
+) -> Value fails { RenderError } {
+    if fields.len() != 2 { fail RenderError.UnknownField { at } }
+    if fields[0] != "chip" { fail RenderError.UnknownField { at } }
+    let field = fields[1]
+    if field == "name" { return Value.Text(context.chip.name.clone()) }
+    if field == "rust_target" { return Value.Text(context.chip.rust_target.clone()) }
+    if field == "xtensa" { return Value.Bool(context.chip.xtensa) }
+    if field == "riscv" { return Value.Bool(context.chip.riscv) }
+    fail RenderError.UnknownField { at }
+}

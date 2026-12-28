@@ -1,0 +1,6 @@
+namespace blood_parser
+
+/// Read a template file from disk.
+pub fn load_template(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(path)?
+}

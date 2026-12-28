@@ -1,0 +1,167 @@
+namespace blood_parser
+
+test "parses text and interpolation" {
+    let source = "[target.{{ chip.rust_target }}]\n"
+    let segments = scan(source, TemplateSyntax.toml())?
+    let nodes = parse_template(segments)?
+    assert nodes.len() == 3
+    match nodes[0] {
+        Node.Text(text) => assert text == "[target.",
+        _ => assert false,
+    }
+    match nodes[1] {
+        Node.Emit { expression, .. } => match expression {
+            Expression.Field(fields) => {
+                assert fields.len() == 2
+                assert fields[0] == "chip"
+                assert fields[1] == "rust_target"
+            }
+            _ => assert false,
+        },
+        _ => assert false,
+    }
+    match nodes[2] {
+        Node.Text(text) => assert text == "]\n",
+        _ => assert false,
+    }
+}
+
+test "parses if else-if else and else" {
+    let source = "[target.{{ chip.rust_target }}]\n#%if option(\"probe-rs\")\nrunner = \"probe-rs\"\n#%else if chip.riscv\n#+runner = \"espflash\"\n#%else\n#+runner = \"none\"\n#%endif\n"
+    let segments = scan(source, TemplateSyntax.toml())?
+    let nodes = parse_template(segments)?
+    assert nodes.len() == 4
+    match nodes[3] {
+        Node.If { branches, otherwise, .. } => {
+            assert branches.len() == 2
+            assert otherwise.len() == 1
+            let first = branches[0]
+            match first.condition {
+                Expression.Call { name, argument } => {
+                    assert name == "option"
+                    assert argument == "probe-rs"
+                }
+                _ => assert false,
+            }
+            assert first.body.len() == 1
+            match first.body[0] {
+                Node.Text(text) => assert text == "runner = \"probe-rs\"\n",
+                _ => assert false,
+            }
+            let second = branches[1]
+            match second.condition {
+                Expression.Field(fields) => {
+                    assert fields.len() == 2
+                    assert fields[0] == "chip"
+                    assert fields[1] == "riscv"
+                }
+                _ => assert false,
+            }
+            assert second.body.len() == 1
+            match second.body[0] {
+                Node.Text(text) => assert text == "runner = \"espflash\"\n",
+                _ => assert false,
+            }
+            match otherwise[0] {
+                Node.Text(text) => assert text == "runner = \"none\"\n",
+                _ => assert false,
+            }
+        }
+        _ => assert false,
+    }
+}
+
+test "parses nested if blocks" {
+    let source = "#%if chip.xtensa\n#%if option(\"defmt\")\na\n#%else\nb\n#%endif\n#%else if chip.riscv\nc\n#%endif\n"
+    let segments = scan(source, TemplateSyntax.toml())?
+    let nodes = parse_template(segments)?
+    assert nodes.len() == 1
+    match nodes[0] {
+        Node.If { branches, otherwise, .. } => {
+            assert branches.len() == 2
+            assert otherwise.len() == 0
+            let first = branches[0]
+            assert first.body.len() == 1
+            match first.body[0] {
+                Node.If { branches, otherwise, .. } => {
+                    assert branches.len() == 1
+                    assert otherwise.len() == 1
+                }
+                _ => assert false,
+            }
+        }
+        _ => assert false,
+    }
+}
+
+test "rejects malformed template structures with locations" {
+    let unknown = try {
+        let segments = scan("#%when chip.riscv\n", TemplateSyntax.toml())?
+        let _nodes = parse_template(segments)?
+        false
+    } catch {
+        TemplateError.UnknownDirective { at } => at.line == 1 && at.column == 1,
+        _ => false,
+    }
+    assert unknown
+
+    let unexpected_else = try {
+        let segments = scan("x\n#%else\n", TemplateSyntax.toml())?
+        let _nodes = parse_template(segments)?
+        false
+    } catch {
+        TemplateError.UnexpectedElse { at } => at.line == 2 && at.column == 1,
+        _ => false,
+    }
+    assert unexpected_else
+
+    let unexpected_endif = try {
+        let segments = scan("#%endif\n", TemplateSyntax.toml())?
+        let _nodes = parse_template(segments)?
+        false
+    } catch {
+        TemplateError.UnexpectedEndif { .. } => true,
+        _ => false,
+    }
+    assert unexpected_endif
+
+    let missing_endif = try {
+        let segments = scan("#%if chip.riscv\nx\n", TemplateSyntax.toml())?
+        let _nodes = parse_template(segments)?
+        false
+    } catch {
+        TemplateError.MissingEndif { at } => at.line == 1 && at.column == 1,
+        _ => false,
+    }
+    assert missing_endif
+
+    let duplicate_else = try {
+        let segments = scan("#%if chip.riscv\n#%else\n#%else\n#%endif\n", TemplateSyntax.toml())?
+        let _nodes = parse_template(segments)?
+        false
+    } catch {
+        TemplateError.DuplicateElse { at } => at.line == 3 && at.column == 1,
+        _ => false,
+    }
+    assert duplicate_else
+
+    let else_if_after_else = try {
+        let segments = scan("#%if chip.riscv\n#%else\na\n#%else if chip.xtensa\nb\n#%endif\n", TemplateSyntax.toml())?
+        let _nodes = parse_template(segments)?
+        false
+    } catch {
+        TemplateError.ElseIfAfterElse { at } => at.line == 4 && at.column == 1,
+        _ => false,
+    }
+    assert else_if_after_else
+
+    let invalid_expression = try {
+        let segments = scan("#%if option(\n#%endif\n", TemplateSyntax.toml())?
+        let _nodes = parse_template(segments)?
+        false
+    } catch {
+        TemplateError.InvalidExpression { at, .. } => at.line == 1 && at.column == 1,
+        _ => false,
+    }
+    assert invalid_expression
+}

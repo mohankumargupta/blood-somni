@@ -1,0 +1,96 @@
+namespace blood_parser
+
+pub enum Expression {
+    Field(Vec<str>),
+    Call { name: str, argument: str },
+}
+
+@derive(Copy, Show)
+pub enum ExpressionError {
+    Empty,
+    InvalidPath { at: u64 },
+    InvalidCall { at: u64 },
+    UnterminatedString { at: u64 },
+}
+
+/// Parse a field path like `chip.rust_target` or a call like `option("probe-rs")`.
+pub fn parse_expression(text: str) -> Expression fails { ExpressionError } {
+    let s = text.trim()
+    let len = s.len()
+    if len == 0 { fail ExpressionError.Empty }
+    if !is_ident_start(s.byte(0)) { fail ExpressionError.InvalidPath { at: 0 } }
+
+    let end = ident_end(s, 1)
+    if end == len {
+        let segments: Vec<str> = []
+        segments.push(s[0..end].clone())
+        return Expression.Field(segments)
+    }
+
+    if s.byte(end) == 40u8 {
+        if end + 1 >= len || s.byte(end + 1) != 34u8 {
+            fail ExpressionError.InvalidCall { at: end }
+        }
+        let close = match quote_end(s, end + 2) {
+            .Some(pos) => pos,
+            .None => fail ExpressionError.UnterminatedString { at: end + 1 },
+        }
+        if close + 2 != len || s.byte(close + 1) != 41u8 {
+            fail ExpressionError.InvalidCall { at: close + 1 }
+        }
+        return Expression.Call {
+            name: s[0..end].clone(),
+            argument: s[end + 2..close].clone(),
+        }
+    }
+
+    if s.byte(end) == 46u8 {
+        let segments: Vec<str> = []
+        segments.push(s[0..end].clone())
+        let i = end
+        loop {
+            i = i + 1
+            if i >= len || !is_ident_start(s.byte(i)) {
+                fail ExpressionError.InvalidPath { at: i }
+            }
+            let segment_end = ident_end(s, i + 1)
+            segments.push(s[i..segment_end].clone())
+            i = segment_end
+            if i == len { break }
+            if s.byte(i) != 46u8 {
+                fail ExpressionError.InvalidPath { at: i }
+            }
+        }
+        return Expression.Field(segments)
+    }
+
+    fail ExpressionError.InvalidPath { at: end }
+}
+
+priv fn is_ident_start(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
+}
+
+priv fn is_ident_char(b: u8) -> bool {
+    is_ident_start(b) || (b >= 48u8 && b <= 57u8)
+}
+
+priv fn ident_end(s: str, from: u64) -> u64 {
+    let i = from
+    let len = s.len()
+    loop {
+        if i >= len { break i }
+        if !is_ident_char(s.byte(i)) { break i }
+        i = i + 1
+    }
+}
+
+priv fn quote_end(s: str, from: u64) -> Option<u64> {
+    let i = from
+    let len = s.len()
+    loop {
+        if i >= len { break Option.None }
+        if s.byte(i) == 34u8 { break Option.Some(i) }
+        i = i + 1
+    }
+}

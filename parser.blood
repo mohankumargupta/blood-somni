@@ -1,0 +1,182 @@
+namespace blood_parser
+
+pub struct Branch {
+    pub condition: Expression,
+    pub body: Vec<Node>,
+    pub at: Location,
+}
+
+pub enum Node {
+    Text(str),
+    Emit { expression: Expression, at: Location },
+    If { branches: Vec<Branch>, otherwise: Vec<Node>, at: Location },
+}
+
+@derive(Copy, Show)
+pub enum TemplateError {
+    InvalidExpression { error: ExpressionError, at: Location },
+    UnknownDirective { at: Location },
+    UnexpectedElseIf { at: Location },
+    UnexpectedElse { at: Location },
+    UnexpectedEndif { at: Location },
+    DuplicateElse { at: Location },
+    ElseIfAfterElse { at: Location },
+    MissingEndif { at: Location },
+}
+
+/// Build the nested template tree from scanned segments.
+pub fn parse_template(segments: Vec<Segment>) -> Vec<Node> fails { TemplateError } {
+    let view = segments.view_of()
+    let index = 0
+    let parsed = parse_nodes(view, mut index)?
+    let stop_at = if index < view.len() {
+        view[index].at
+    } else {
+        Location { line: 1, column: 1 }
+    }
+    match parsed.stop {
+        Stop.Eof => parsed.nodes,
+        Stop.Endif => fail TemplateError.UnexpectedEndif { at: stop_at },
+        Stop.Else => fail TemplateError.UnexpectedElse { at: stop_at },
+        Stop.ElseIf => fail TemplateError.UnexpectedElseIf { at: stop_at },
+    }
+}
+
+@derive(Copy)
+priv enum Stop {
+    Eof,
+    Endif,
+    Else,
+    ElseIf,
+}
+
+priv struct ParsedBlock {
+    nodes: Vec<Node>,
+    stop: Stop,
+}
+
+priv enum DirectiveKind {
+    If(str),
+    ElseIf(str),
+    Else,
+    Endif,
+    Unknown,
+}
+
+priv fn parse_nodes(segments: [Segment], mut index: u64) -> ParsedBlock fails { TemplateError } {
+    let nodes: Vec<Node> = []
+    let len = segments.len()
+
+    loop {
+        if index >= len {
+            break ParsedBlock { nodes, stop: Stop.Eof }
+        }
+
+        let segment = segments[index]
+        match segment.kind {
+            SegmentKind.Text | SegmentKind.StrippedText => {
+                nodes.push(Node.Text(segment.text.clone()))
+                index = index + 1
+                continue
+            }
+            SegmentKind.Expression => {
+                let expression = parse_condition(segment.text, segment.at)?
+                nodes.push(Node.Emit { expression, at: segment.at })
+                index = index + 1
+                continue
+            }
+            SegmentKind.Directive => {
+                let directive_at = segment.at
+                match classify_directive(segment.text) {
+                    DirectiveKind.If(condition_text) => {
+                        let condition = parse_condition(condition_text, directive_at)?
+                        index = index + 1
+                        let first = parse_nodes(segments, mut index)?
+                        let branches: Vec<Branch> = []
+                        branches.push(Branch {
+                            condition,
+                            body: first.nodes,
+                            at: directive_at,
+                        })
+                        let otherwise: Vec<Node> = []
+                        let stop = first.stop
+
+                        loop {
+                            match stop {
+                                Stop.Eof => fail TemplateError.MissingEndif { at: directive_at },
+                                Stop.Endif => {
+                                    index = index + 1
+                                    break
+                                }
+                                Stop.Else => {
+                                    index = index + 1
+                                    let else_block = parse_nodes(segments, mut index)?
+                                    otherwise = else_block.nodes
+                                    match else_block.stop {
+                                        Stop.Endif => {
+                                            index = index + 1
+                                            break
+                                        }
+                                        Stop.Eof => fail TemplateError.MissingEndif { at: directive_at },
+                                        Stop.Else => fail TemplateError.DuplicateElse { at: segments[index].at },
+                                        Stop.ElseIf => fail TemplateError.ElseIfAfterElse { at: segments[index].at },
+                                    }
+                                }
+                                Stop.ElseIf => {
+                                    let branch_at = segments[index].at
+                                    let next_condition_text = match segments[index].kind {
+                                        SegmentKind.Directive => match classify_directive(segments[index].text) {
+                                            DirectiveKind.ElseIf(text) => text,
+                                            _ => "",
+                                        },
+                                        _ => "",
+                                    }
+                                    let next_condition = parse_condition(next_condition_text, branch_at)?
+                                    index = index + 1
+                                    let next_block = parse_nodes(segments, mut index)?
+                                    branches.push(Branch {
+                                        condition: next_condition,
+                                        body: next_block.nodes,
+                                        at: branch_at,
+                                    })
+                                    stop = next_block.stop
+                                }
+                            }
+                        }
+
+                        nodes.push(Node.If { branches, otherwise, at: directive_at })
+                        continue
+                    }
+                    DirectiveKind.ElseIf(_) => break ParsedBlock { nodes, stop: Stop.ElseIf },
+                    DirectiveKind.Else => break ParsedBlock { nodes, stop: Stop.Else },
+                    DirectiveKind.Endif => break ParsedBlock { nodes, stop: Stop.Endif },
+                    DirectiveKind.Unknown => fail TemplateError.UnknownDirective { at: directive_at },
+                }
+            }
+        }
+    }
+}
+
+priv fn parse_condition(text: str, at: Location) -> Expression fails { TemplateError } {
+    let expression = try {
+        parse_expression(text)?
+    } catch {
+        error => fail TemplateError.InvalidExpression { error, at },
+    }
+    expression
+}
+
+priv fn classify_directive(directive: str) -> DirectiveKind {
+    let body = directive.trim()
+    if body == "endif" { return DirectiveKind.Endif }
+    if body == "else" { return DirectiveKind.Else }
+    if body == "if" { return DirectiveKind.If("") }
+    if body == "else if" { return DirectiveKind.ElseIf("") }
+    if std.text.starts_with(body, "if ") {
+        return DirectiveKind.If(body[3..].trim())
+    }
+    if std.text.starts_with(body, "else if ") {
+        return DirectiveKind.ElseIf(body[8..].trim())
+    }
+    DirectiveKind.Unknown
+}

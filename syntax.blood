@@ -1,0 +1,32 @@
+namespace blood_parser
+
+pub struct TemplateSyntax {
+    pub expression_start: str,
+    pub expression_end: str,
+    pub block_prefix: str,
+    pub text_prefix: Option<str>,
+}
+
+pub fn TemplateSyntax.new(
+    expression_start: str,
+    expression_end: str,
+    block_prefix: str,
+    text_prefix: Option<str>,
+) -> TemplateSyntax {
+    TemplateSyntax {
+        expression_start: expression_start.clone(),
+        expression_end: expression_end.clone(),
+        block_prefix: block_prefix.clone(),
+        text_prefix: text_prefix.clone(),
+    }
+}
+
+/// Syntax for the TOML template example.
+pub fn TemplateSyntax.toml() -> TemplateSyntax {
+    TemplateSyntax {
+        expression_start: "{{",
+        expression_end: "}}",
+        block_prefix: "#%",
+        text_prefix: Option.Some("#+"),
+    }
+}

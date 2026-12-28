@@ -1,0 +1,162 @@
+namespace blood_parser
+
+priv fn cargo_config_template() -> str {
+    r#"# Keep compilation settings in this file and user/runtime settings in `esp-config.toml`.
+include = ["esp-config.toml"]
+
+[target.{{ chip.rust_target }}]
+#%if option("probe-rs")
+runner = "probe-rs run --chip={{ chip.name }} --preverify --always-print-stacktrace --no-location"
+#%else if option("defmt")
+#+runner = "espflash flash --monitor --chip {{ chip.name }} --log-format defmt"
+#%else
+#+runner = "espflash flash --monitor --chip {{ chip.name }}"
+#%endif
+
+[build]
+rustflags = [
+#%if chip.xtensa
+  "-C", "link-arg=-nostartfiles",
+#%else if chip.riscv
+  # Required to obtain backtraces (e.g. when using the "esp-backtrace" crate.)
+  # NOTE: May negatively impact performance of produced code
+  "-C", "force-frame-pointers",
+#%endif
+#%if option("stack-smashing-protection")
+  "-Z", "stack-protector=all",
+#%endif
+]
+
+target = "{{ chip.rust_target }}"
+
+[unstable]
+#%if option("alloc")
+build-std = ["alloc", "core"]
+#%else
+#+build-std = ["core"]
+#%endif
+"#
+}
+
+priv fn acceptance_context(
+    probe_rs: bool,
+    defmt: bool,
+    ssp: bool,
+    alloc: bool,
+    xtensa: bool,
+) -> Context {
+    let options = Set.new<str>()
+    if probe_rs {
+        let _ = options.insert("probe-rs")
+    }
+    if defmt {
+        let _ = options.insert("defmt")
+    }
+    if ssp {
+        let _ = options.insert("stack-smashing-protection")
+    }
+    if alloc {
+        let _ = options.insert("alloc")
+    }
+    let chip = if xtensa {
+        Chip {
+            name: "esp32",
+            rust_target: "xtensa-esp32-none-elf",
+            xtensa: true,
+            riscv: false,
+        }
+    } else {
+        Chip {
+            name: "esp32c3",
+            rust_target: "riscv32imc-unknown-none-elf",
+            xtensa: false,
+            riscv: true,
+        }
+    }
+    Context { chip, options }
+}
+
+test "loads a template through the file service" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("template.txt", "hello {{ chip.name }}\n")?
+        let loaded = load_template("template.txt")?
+        assert loaded == "hello {{ chip.name }}\n"
+    }
+}
+
+test "renders copied cargo config with probe-rs and alloc" {
+    let source = cargo_config_template()
+    let segments = scan(source, TemplateSyntax.toml())?
+    let nodes = parse_template(segments)?
+    let output = render(nodes, acceptance_context(true, false, true, true, false))?
+    let expected = r#"# Keep compilation settings in this file and user/runtime settings in `esp-config.toml`.
+include = ["esp-config.toml"]
+
+[target.riscv32imc-unknown-none-elf]
+runner = "probe-rs run --chip=esp32c3 --preverify --always-print-stacktrace --no-location"
+
+[build]
+rustflags = [
+  # Required to obtain backtraces (e.g. when using the "esp-backtrace" crate.)
+  # NOTE: May negatively impact performance of produced code
+  "-C", "force-frame-pointers",
+  "-Z", "stack-protector=all",
+]
+
+target = "riscv32imc-unknown-none-elf"
+
+[unstable]
+build-std = ["alloc", "core"]
+"#
+    assert output == expected
+}
+
+test "renders copied cargo config with defmt on xtensa" {
+    let source = cargo_config_template()
+    let segments = scan(source, TemplateSyntax.toml())?
+    let nodes = parse_template(segments)?
+    let output = render(nodes, acceptance_context(false, true, false, false, true))?
+    let expected = r#"# Keep compilation settings in this file and user/runtime settings in `esp-config.toml`.
+include = ["esp-config.toml"]
+
+[target.xtensa-esp32-none-elf]
+runner = "espflash flash --monitor --chip esp32 --log-format defmt"
+
+[build]
+rustflags = [
+  "-C", "link-arg=-nostartfiles",
+]
+
+target = "xtensa-esp32-none-elf"
+
+[unstable]
+build-std = ["core"]
+"#
+    assert output == expected
+}
+
+test "renders copied cargo config with fallback runner" {
+    let source = cargo_config_template()
+    let segments = scan(source, TemplateSyntax.toml())?
+    let nodes = parse_template(segments)?
+    let output = render(nodes, acceptance_context(false, false, false, false, false))?
+    let expected = r#"# Keep compilation settings in this file and user/runtime settings in `esp-config.toml`.
+include = ["esp-config.toml"]
+
+[target.riscv32imc-unknown-none-elf]
+runner = "espflash flash --monitor --chip esp32c3"
+
+[build]
+rustflags = [
+  # Required to obtain backtraces (e.g. when using the "esp-backtrace" crate.)
+  # NOTE: May negatively impact performance of produced code
+  "-C", "force-frame-pointers",
+]
+
+target = "riscv32imc-unknown-none-elf"
+
+[unstable]
+build-std = ["core"]
+"#
+    assert output == expected
+}

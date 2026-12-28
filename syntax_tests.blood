@@ -1,0 +1,16 @@
+namespace blood_parser
+
+test "TOML template syntax is configured" {
+    let syntax = TemplateSyntax.toml()
+    assert syntax.expression_start == "{{"
+    assert syntax.expression_end == "}}"
+    assert syntax.block_prefix == "#%"
+    let text_prefix = syntax.text_prefix ?? ""
+    assert text_prefix == "#+"
+}
+
+test "text prefix is optional" {
+    let syntax = TemplateSyntax.new("{{", "}}", "//%", Option.None)
+    assert syntax.block_prefix == "//%"
+    assert syntax.text_prefix.is_none()
+}

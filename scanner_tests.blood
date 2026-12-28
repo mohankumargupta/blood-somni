@@ -1,0 +1,62 @@
+namespace blood_parser
+
+test "scanner keeps ordinary text and comments" {
+    let source = "# Required to obtain backtraces\nkey = \"#%if\"\n  # NOTE: indented comment\n"
+    let segments = scan(source, TemplateSyntax.toml())?
+    assert segments.len() == 1
+    assert segments[0].kind == SegmentKind.Text
+    assert segments[0].text == source
+    assert segments[0].at.line == 1
+    assert segments[0].at.column == 1
+}
+
+test "scanner splits text and interpolation" {
+    let source = "runner = \"probe-rs run --chip={{ chip.name }}\"\n"
+    let segments = scan(source, TemplateSyntax.toml())?
+    assert segments.len() == 3
+    assert segments[0].kind == SegmentKind.Text
+    assert segments[0].text == "runner = \"probe-rs run --chip="
+    assert segments[1].kind == SegmentKind.Expression
+    assert segments[1].text == "chip.name"
+    assert segments[1].at.line == 1
+    assert segments[2].kind == SegmentKind.Text
+    assert segments[2].text == "\"\n"
+}
+
+test "scanner reads directives and strips text prefix" {
+    let source = "[target.{{ chip.rust_target }}]\n#%if option(\"probe-rs\")\n#+runner = \"{{ chip.name }}\"\n#%else\n#%endif\n"
+    let segments = scan(source, TemplateSyntax.toml())?
+    assert segments.len() == 9
+    assert segments[0].kind == SegmentKind.Text
+    assert segments[0].text == "[target."
+    assert segments[1].kind == SegmentKind.Expression
+    assert segments[1].text == "chip.rust_target"
+    assert segments[2].kind == SegmentKind.Text
+    assert segments[2].text == "]\n"
+    assert segments[3].kind == SegmentKind.Directive
+    assert segments[3].text == "if option(\"probe-rs\")"
+    assert segments[3].at.line == 2
+    assert segments[3].at.column == 1
+    assert segments[4].kind == SegmentKind.StrippedText
+    assert segments[4].text == "runner = \""
+    assert segments[4].at.line == 3
+    assert segments[4].at.column == 3
+    assert segments[5].kind == SegmentKind.Expression
+    assert segments[5].text == "chip.name"
+    assert segments[6].kind == SegmentKind.StrippedText
+    assert segments[6].text == "\"\n"
+    assert segments[7].kind == SegmentKind.Directive
+    assert segments[7].text == "else"
+    assert segments[8].kind == SegmentKind.Directive
+    assert segments[8].text == "endif"
+}
+
+test "scanner reports an unterminated expression with location" {
+    let failed = try {
+        let _segments = scan("value = {{ chip.name", TemplateSyntax.toml())?
+        false
+    } catch {
+        ScanError.UnterminatedExpression { at } => at.line == 1 && at.column == 9,
+    }
+    assert failed
+}

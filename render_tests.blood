@@ -1,0 +1,104 @@
+namespace blood_parser
+
+priv fn chip_context(
+    name: str,
+    rust_target: str,
+    xtensa: bool,
+    riscv: bool,
+    probe_rs: bool,
+) -> Context {
+    let options = Set.new<str>()
+    if probe_rs {
+        let _ = options.insert("probe-rs")
+    }
+    Context {
+        chip: Chip {
+            name: name.clone(),
+            rust_target: rust_target.clone(),
+            xtensa,
+            riscv,
+        },
+        options,
+    }
+}
+
+priv fn milestone_context(probe_rs: bool) -> Context {
+    chip_context("esp32c3", "riscv32imc-unknown-none-elf", false, true, probe_rs)
+}
+
+test "renders the first milestone with probe-rs enabled" {
+    let source = "[target.{{ chip.rust_target }}]\n#%if option(\"probe-rs\")\nrunner = \"probe-rs run --chip={{ chip.name }}\"\n#%else\n#+runner = \"espflash flash --monitor --chip {{ chip.name }}\"\n#%endif\n"
+    let segments = scan(source, TemplateSyntax.toml())?
+    let nodes = parse_template(segments)?
+    let output = render(nodes, milestone_context(true))?
+    assert output == "[target.riscv32imc-unknown-none-elf]\nrunner = \"probe-rs run --chip=esp32c3\"\n"
+}
+
+test "renders the first milestone with probe-rs disabled" {
+    let source = "[target.{{ chip.rust_target }}]\n#%if option(\"probe-rs\")\nrunner = \"probe-rs run --chip={{ chip.name }}\"\n#%else\n#+runner = \"espflash flash --monitor --chip {{ chip.name }}\"\n#%endif\n"
+    let segments = scan(source, TemplateSyntax.toml())?
+    let nodes = parse_template(segments)?
+    let output = render(nodes, milestone_context(false))?
+    assert output == "[target.riscv32imc-unknown-none-elf]\nrunner = \"espflash flash --monitor --chip esp32c3\"\n"
+}
+
+test "selects else-if branches by chip fields" {
+    let source = "#%if chip.xtensa\nxtensa\n#%else if chip.riscv\nriscv\n#%else\nother\n#%endif\n"
+    let riscv_context = chip_context("esp32c3", "riscv32imc-unknown-none-elf", false, true, false)
+    let segments = scan(source, TemplateSyntax.toml())?
+    let nodes = parse_template(segments)?
+    let output = render(nodes, riscv_context)?
+    assert output == "riscv\n"
+
+    let xtensa_context = chip_context("esp32", "xtensa-esp32-none-elf", true, false, false)
+    let segments = scan(source, TemplateSyntax.toml())?
+    let nodes = parse_template(segments)?
+    let output = render(nodes, xtensa_context)?
+    assert output == "xtensa\n"
+}
+
+test "rejects invalid render values with locations" {
+    let unknown_field = try {
+        let segments = scan("{{ chip.missing }}\n", TemplateSyntax.toml())?
+        let nodes = parse_template(segments)?
+        let _output = render(nodes, milestone_context(false))?
+        false
+    } catch {
+        RenderError.UnknownField { at } => at.line == 1 && at.column == 1,
+        _ => false,
+    }
+    assert unknown_field
+
+    let unknown_function = try {
+        let segments = scan("#%if missing(\"x\")\na\n#%endif\n", TemplateSyntax.toml())?
+        let nodes = parse_template(segments)?
+        let _output = render(nodes, milestone_context(false))?
+        false
+    } catch {
+        RenderError.UnknownFunction { .. } => true,
+        _ => false,
+    }
+    assert unknown_function
+
+    let expected_bool = try {
+        let segments = scan("#%if chip.name\na\n#%endif\n", TemplateSyntax.toml())?
+        let nodes = parse_template(segments)?
+        let _output = render(nodes, milestone_context(false))?
+        false
+    } catch {
+        RenderError.ExpectedBool { .. } => true,
+        _ => false,
+    }
+    assert expected_bool
+
+    let expected_text = try {
+        let segments = scan("{{ chip.riscv }}\n", TemplateSyntax.toml())?
+        let nodes = parse_template(segments)?
+        let _output = render(nodes, milestone_context(false))?
+        false
+    } catch {
+        RenderError.ExpectedText { .. } => true,
+        _ => false,
+    }
+    assert expected_text
+}

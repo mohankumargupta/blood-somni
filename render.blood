@@ -1,0 +1,44 @@
+namespace blood_parser
+
+/// Render a parsed template tree against a context.
+pub fn render(nodes: Vec<Node>, context: Context) -> str fails { RenderError } {
+    let output = ""
+    append_nodes(nodes.view_of(), context, mut output)?
+    output
+}
+
+priv fn append_nodes(nodes: [Node], context: Context, mut output: str) fails { RenderError } {
+    for node in nodes {
+        match node {
+            Node.Text(text) => output.push(text),
+            Node.Emit { expression, at } => {
+                match evaluate(expression, context, at)? {
+                    Value.Text(text) => output.push(text),
+                    Value.Bool(_) => fail RenderError.ExpectedText { at },
+                }
+            }
+            Node.If { branches, otherwise, .. } => {
+                let matched = false
+                let branch_index = 0
+                let branch_count = branches.len()
+                loop {
+                    if matched || branch_index >= branch_count { break }
+                    let branch = branches[branch_index]
+                    match evaluate(branch.condition, context, branch.at)? {
+                        Value.Bool(flag) => {
+                            if flag {
+                                append_nodes(branch.body.view_of(), context, mut output)?
+                                matched = true
+                            }
+                        }
+                        Value.Text(_) => fail RenderError.ExpectedBool { at: branch.at },
+                    }
+                    branch_index = branch_index + 1
+                }
+                if !matched {
+                    append_nodes(otherwise.view_of(), context, mut output)?
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,26 @@
+namespace blood_parser
+
+@derive(Copy, Eq, Show)
+pub struct Location {
+    pub line: u64,
+    pub column: u64,
+}
+
+/// Compute a 1-based line and byte column for a byte offset in source.
+pub fn location_at(source: str, offset: u64) -> Location {
+    let line = 1u64
+    let column = 1u64
+    let i = 0u64
+    let limit = if offset < source.len() { offset } else { source.len() }
+    loop {
+        if i >= limit { break }
+        if source.byte(i) == 10u8 {
+            line = line + 1
+            column = 1
+        } else {
+            column = column + 1
+        }
+        i = i + 1
+    }
+    Location { line, column }
+}

@@ -1,0 +1,72 @@
+namespace blood_parser
+
+priv fn path_of(text: str) -> str fails { ExpressionError } {
+    match parse_expression(text)? {
+        Expression.Field(segments) => std.text.join(segments, "."),
+        Expression.Call { .. } => "",
+    }
+}
+
+test "parses field paths" {
+    assert path_of("chip.rust_target")? == "chip.rust_target"
+    assert path_of("chip.name")? == "chip.name"
+    assert path_of("chip.xtensa")? == "chip.xtensa"
+    assert path_of("chip.riscv")? == "chip.riscv"
+    assert path_of("  chip.name  ")? == "chip.name"
+    assert path_of("chip")? == "chip"
+}
+
+test "parses registered function calls" {
+    match parse_expression("option(\"probe-rs\")")? {
+        Expression.Call { name, argument } => {
+            assert name == "option"
+            assert argument == "probe-rs"
+        }
+        _ => assert false,
+    }
+    match parse_expression("option(\"stack-smashing-protection\")")? {
+        Expression.Call { name, argument } => {
+            assert name == "option"
+            assert argument == "stack-smashing-protection"
+        }
+        _ => assert false,
+    }
+}
+
+test "rejects malformed expressions" {
+    let empty = try {
+        let _expression = parse_expression("  ")?
+        false
+    } catch {
+        ExpressionError.Empty => true,
+        _ => false,
+    }
+    assert empty
+
+    let bad_path = try {
+        let _expression = parse_expression("chip.")?
+        false
+    } catch {
+        ExpressionError.InvalidPath { .. } => true,
+        _ => false,
+    }
+    assert bad_path
+
+    let bad_call = try {
+        let _expression = parse_expression("option(probe-rs)")?
+        false
+    } catch {
+        ExpressionError.InvalidCall { .. } => true,
+        _ => false,
+    }
+    assert bad_call
+
+    let open_string = try {
+        let _expression = parse_expression("option(\"probe-rs")?
+        false
+    } catch {
+        ExpressionError.UnterminatedString { .. } => true,
+        _ => false,
+    }
+    assert open_string
+}

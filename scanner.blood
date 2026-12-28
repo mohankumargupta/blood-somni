@@ -1,0 +1,139 @@
+namespace blood_parser
+
+@derive(Copy, Eq, Show)
+pub enum SegmentKind {
+    Text,
+    StrippedText,
+    Expression,
+    Directive,
+}
+
+pub struct Segment {
+    pub kind: SegmentKind,
+    pub text: str,
+    pub at: Location,
+}
+
+@derive(Copy, Show)
+pub enum ScanError {
+    UnterminatedExpression { at: Location },
+}
+
+/// Split template text into text, interpolation, directive, and stripped-line segments.
+pub fn scan(template: str, syntax: TemplateSyntax) -> Vec<Segment> fails { ScanError } {
+    let segments: Vec<Segment> = []
+    let len = template.len()
+    let i = 0
+    let text_start = 0
+    let line_start = true
+    let stripped_line = false
+
+    loop {
+        if i >= len { break }
+
+        if line_start {
+            if std.text.matches_at(template, i, syntax.block_prefix) {
+                if i > text_start {
+                    segments.push(text_segment(template, text_start, i, stripped_line))
+                }
+                let body_start = i + syntax.block_prefix.len()
+                let end = line_end(template, body_start)
+                let body = template[body_start..end].trim()
+                segments.push(Segment {
+                    kind: SegmentKind.Directive,
+                    text: body,
+                    at: location_at(template, i),
+                })
+                i = if end < len { end + 1 } else { end }
+                text_start = i
+                line_start = true
+                stripped_line = false
+                continue
+            }
+            if syntax.text_prefix is .Some(prefix) {
+                if std.text.matches_at(template, i, prefix) {
+                    if i > text_start {
+                        segments.push(text_segment(template, text_start, i, stripped_line))
+                    }
+                    i = i + prefix.len()
+                    text_start = i
+                    stripped_line = true
+                    line_start = false
+                    continue
+                }
+            }
+            line_start = false
+        }
+
+        if std.text.matches_at(template, i, syntax.expression_start) {
+            if i > text_start {
+                segments.push(text_segment(template, text_start, i, stripped_line))
+            }
+            let expression_at = location_at(template, i)
+            let content_start = i + syntax.expression_start.len()
+            let content_end = match find_needle(template, syntax.expression_end, content_start) {
+                .Some(end) => end,
+                .None => fail ScanError.UnterminatedExpression { at: expression_at },
+            }
+            let expression = template[content_start..content_end].trim()
+            segments.push(Segment {
+                kind: SegmentKind.Expression,
+                text: expression,
+                at: expression_at,
+            })
+            i = content_end + syntax.expression_end.len()
+            text_start = i
+            line_start = false
+            continue
+        }
+
+        if template.byte(i) == 10u8 {
+            i = i + 1
+            if stripped_line {
+                segments.push(text_segment(template, text_start, i, stripped_line))
+                text_start = i
+                stripped_line = false
+            }
+            line_start = true
+            continue
+        }
+
+        i = i + 1
+    }
+
+    if i > text_start {
+        segments.push(text_segment(template, text_start, i, stripped_line))
+    }
+
+    segments
+}
+
+priv fn text_segment(template: str, start: u64, end: u64, stripped: bool) -> Segment {
+    let kind = if stripped { SegmentKind.StrippedText } else { SegmentKind.Text }
+    Segment {
+        kind,
+        text: template[start..end].clone(),
+        at: location_at(template, start),
+    }
+}
+
+priv fn line_end(template: str, from: u64) -> u64 {
+    let i = from
+    let len = template.len()
+    loop {
+        if i >= len { break i }
+        if template.byte(i) == 10u8 { break i }
+        i = i + 1
+    }
+}
+
+priv fn find_needle(template: str, needle: str, from: u64) -> Option<u64> {
+    let i = from
+    let len = template.len()
+    let needle_len = needle.len()
+    loop {
+        if i + needle_len > len { break Option.None }
+        if std.text.matches_at(template, i, needle) { break Option.Some(i) }
+        i = i + 1
+    }
+}
