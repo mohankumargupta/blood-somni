@@ -25,6 +25,7 @@ pub fn scan(template: str, syntax: TemplateSyntax) -> Vec<Segment> fails { ScanE
     let len = template.len()
     let i = 0
     let text_start = 0
+    let line_begin = 0
     let line_start = true
     let stripped_line = false
 
@@ -32,30 +33,32 @@ pub fn scan(template: str, syntax: TemplateSyntax) -> Vec<Segment> fails { ScanE
         if i >= len { break }
 
         if line_start {
-            if std.text.matches_at(template, i, syntax.block_prefix) {
-                if i > text_start {
-                    segments.push(text_segment(template, text_start, i, stripped_line))
+            let content_start = skip_horizontal_whitespace(template, i, len)
+            if std.text.matches_at(template, content_start, syntax.block_prefix) {
+                if line_begin > text_start {
+                    segments.push(text_segment(template, text_start, line_begin, stripped_line))
                 }
-                let body_start = i + syntax.block_prefix.len()
+                let body_start = content_start + syntax.block_prefix.len()
                 let end = line_end(template, body_start)
                 let body = template[body_start..end].trim()
                 segments.push(Segment {
                     kind: SegmentKind.Directive,
                     text: body,
-                    at: location_at(template, i),
+                    at: location_at(template, content_start),
                 })
                 i = if end < len { end + 1 } else { end }
                 text_start = i
+                line_begin = i
                 line_start = true
                 stripped_line = false
                 continue
             }
             if syntax.text_prefix is .Some(prefix) {
-                if std.text.matches_at(template, i, prefix) {
-                    if i > text_start {
-                        segments.push(text_segment(template, text_start, i, stripped_line))
+                if std.text.matches_at(template, content_start, prefix) {
+                    if line_begin > text_start {
+                        segments.push(text_segment(template, text_start, line_begin, stripped_line))
                     }
-                    i = i + prefix.len()
+                    i = content_start + prefix.len()
                     text_start = i
                     stripped_line = true
                     line_start = false
@@ -94,6 +97,7 @@ pub fn scan(template: str, syntax: TemplateSyntax) -> Vec<Segment> fails { ScanE
                 text_start = i
                 stripped_line = false
             }
+            line_begin = i
             line_start = true
             continue
         }
@@ -106,6 +110,16 @@ pub fn scan(template: str, syntax: TemplateSyntax) -> Vec<Segment> fails { ScanE
     }
 
     segments
+}
+
+priv fn skip_horizontal_whitespace(template: str, from: u64, len: u64) -> u64 {
+    let i = from
+    loop {
+        if i >= len { break i }
+        let b = template.byte(i)
+        if b != 32u8 && b != 9u8 { break i }
+        i = i + 1
+    }
 }
 
 priv fn text_segment(template: str, start: u64, end: u64, stripped: bool) -> Segment {

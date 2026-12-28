@@ -5,9 +5,20 @@ pub struct Chip {
     pub rust_target: str,
     pub xtensa: bool,
     pub riscv: bool,
+    pub soc_has_usb_device: bool,
 }
 
 pub struct Context {
     pub chip: Chip,
     pub options: Set<str>,
+    pub groups: Set<str>,
+    pub values: Map<str, Value>,
+}
+
+/// Look up a bare context value, which can be text or a boolean.
+pub fn context_value(context: Context, name: str) -> Option<Value> {
+    match context.values.lookup(name) {
+        .Some(value) => Option.Some(value.clone()),
+        .None => Option.None,
+    }
 }

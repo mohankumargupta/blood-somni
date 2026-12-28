@@ -1,8 +1,19 @@
 namespace blood_parser
 
+@derive(Copy, Eq, Show)
+pub enum BinaryOp {
+    Or,
+    And,
+    Equal,
+    NotEqual,
+}
+
 pub enum Expression {
     Field(Vec<str>),
     Call { name: str, argument: str },
+    Text(str),
+    Not(Expression),
+    Binary { op: BinaryOp, left: Expression, right: Expression },
 }
 
 @derive(Copy, Show)
@@ -11,60 +22,179 @@ pub enum ExpressionError {
     InvalidPath { at: u64 },
     InvalidCall { at: u64 },
     UnterminatedString { at: u64 },
+    UnexpectedToken { at: u64 },
+    UnclosedParen { at: u64 },
 }
 
-/// Parse a field path like `chip.rust_target` or a call like `option("probe-rs")`.
+priv struct ParsedExpression {
+    expression: Expression,
+    pos: u64,
+}
+
+/// Parse a boolean expression with calls, paths, comparisons, and parentheses.
 pub fn parse_expression(text: str) -> Expression fails { ExpressionError } {
     let s = text.trim()
-    let len = s.len()
-    if len == 0 { fail ExpressionError.Empty }
-    if !is_ident_start(s.byte(0)) { fail ExpressionError.InvalidPath { at: 0 } }
+    if s.len() == 0 { fail ExpressionError.Empty }
+    let parsed = parse_or(s, 0)?
+    let end = skip_space(s, parsed.pos)
+    if end < s.len() { fail ExpressionError.UnexpectedToken { at: end } }
+    parsed.expression
+}
 
-    let end = ident_end(s, 1)
-    if end == len {
-        let segments: Vec<str> = []
-        segments.push(s[0..end].clone())
-        return Expression.Field(segments)
+priv fn parse_or(text: str, pos: u64) -> ParsedExpression fails { ExpressionError } {
+    let left = parse_and(text, pos)?
+    let current = left.expression
+    let at = left.pos
+    loop {
+        let next = skip_space(text, at)
+        if !std.text.matches_at(text, next, "||") { break }
+        let right = parse_and(text, next + 2)?
+        current = Expression.Binary {
+            op: BinaryOp.Or,
+            left: current,
+            right: right.expression,
+        }
+        at = right.pos
+    }
+    ParsedExpression { expression: current, pos: at }
+}
+
+priv fn parse_and(text: str, pos: u64) -> ParsedExpression fails { ExpressionError } {
+    let left = parse_equality(text, pos)?
+    let current = left.expression
+    let at = left.pos
+    loop {
+        let next = skip_space(text, at)
+        if !std.text.matches_at(text, next, "&&") { break }
+        let right = parse_equality(text, next + 2)?
+        current = Expression.Binary {
+            op: BinaryOp.And,
+            left: current,
+            right: right.expression,
+        }
+        at = right.pos
+    }
+    ParsedExpression { expression: current, pos: at }
+}
+
+priv fn parse_equality(text: str, pos: u64) -> ParsedExpression fails { ExpressionError } {
+    let left = parse_unary(text, pos)?
+    let current = left.expression
+    let at = left.pos
+    loop {
+        let next = skip_space(text, at)
+        let op = if std.text.matches_at(text, next, "==") {
+            BinaryOp.Equal
+        } else if std.text.matches_at(text, next, "!=") {
+            BinaryOp.NotEqual
+        } else {
+            break
+        }
+        let right = parse_unary(text, next + 2)?
+        current = Expression.Binary {
+            op,
+            left: current,
+            right: right.expression,
+        }
+        at = right.pos
+    }
+    ParsedExpression { expression: current, pos: at }
+}
+
+priv fn parse_unary(text: str, pos: u64) -> ParsedExpression fails { ExpressionError } {
+    let at = skip_space(text, pos)
+    if at < text.len() && text.byte(at) == 33u8 {
+        let inner = parse_unary(text, at + 1)?
+        return ParsedExpression {
+            expression: Expression.Not(inner.expression),
+            pos: inner.pos,
+        }
+    }
+    parse_primary(text, at)?
+}
+
+priv fn parse_primary(text: str, pos: u64) -> ParsedExpression fails { ExpressionError } {
+    let at = skip_space(text, pos)
+    let len = text.len()
+    if at >= len { fail ExpressionError.UnexpectedToken { at } }
+
+    let b = text.byte(at)
+    if b == 40u8 {
+        let inner = parse_or(text, at + 1)?
+        let close = skip_space(text, inner.pos)
+        if close >= len || text.byte(close) != 41u8 {
+            fail ExpressionError.UnclosedParen { at }
+        }
+        return ParsedExpression {
+            expression: inner.expression,
+            pos: close + 1,
+        }
     }
 
-    if s.byte(end) == 40u8 {
-        if end + 1 >= len || s.byte(end + 1) != 34u8 {
+    if b == 34u8 {
+        let close = match quote_end(text, at + 1) {
+            .Some(end) => end,
+            .None => fail ExpressionError.UnterminatedString { at },
+        }
+        return ParsedExpression {
+            expression: Expression.Text(text[at + 1..close].clone()),
+            pos: close + 1,
+        }
+    }
+
+    if !is_ident_start(b) { fail ExpressionError.InvalidPath { at } }
+
+    let end = ident_end(text, at + 1)
+    if end < len && text.byte(end) == 40u8 {
+        let argument_start = skip_space(text, end + 1)
+        if argument_start >= len || text.byte(argument_start) != 34u8 {
             fail ExpressionError.InvalidCall { at: end }
         }
-        let close = match quote_end(s, end + 2) {
-            .Some(pos) => pos,
-            .None => fail ExpressionError.UnterminatedString { at: end + 1 },
+        let close = match quote_end(text, argument_start + 1) {
+            .Some(position) => position,
+            .None => fail ExpressionError.UnterminatedString { at: argument_start },
         }
-        if close + 2 != len || s.byte(close + 1) != 41u8 {
+        let after = skip_space(text, close + 1)
+        if after >= len || text.byte(after) != 41u8 {
             fail ExpressionError.InvalidCall { at: close + 1 }
         }
-        return Expression.Call {
-            name: s[0..end].clone(),
-            argument: s[end + 2..close].clone(),
+        return ParsedExpression {
+            expression: Expression.Call {
+                name: text[at..end].clone(),
+                argument: text[argument_start + 1..close].clone(),
+            },
+            pos: after + 1,
         }
     }
 
-    if s.byte(end) == 46u8 {
-        let segments: Vec<str> = []
-        segments.push(s[0..end].clone())
-        let i = end
-        loop {
-            i = i + 1
-            if i >= len || !is_ident_start(s.byte(i)) {
-                fail ExpressionError.InvalidPath { at: i }
-            }
-            let segment_end = ident_end(s, i + 1)
-            segments.push(s[i..segment_end].clone())
-            i = segment_end
-            if i == len { break }
-            if s.byte(i) != 46u8 {
-                fail ExpressionError.InvalidPath { at: i }
-            }
+    let segments: Vec<str> = []
+    segments.push(text[at..end].clone())
+    let i = end
+    loop {
+        if i >= len || text.byte(i) != 46u8 { break }
+        i = i + 1
+        if i >= len || !is_ident_start(text.byte(i)) {
+            fail ExpressionError.InvalidPath { at: i }
         }
-        return Expression.Field(segments)
+        let segment_end = ident_end(text, i + 1)
+        segments.push(text[i..segment_end].clone())
+        i = segment_end
     }
+    ParsedExpression {
+        expression: Expression.Field(segments),
+        pos: i,
+    }
+}
 
-    fail ExpressionError.InvalidPath { at: end }
+priv fn skip_space(text: str, from: u64) -> u64 {
+    let i = from
+    let len = text.len()
+    loop {
+        if i >= len { break i }
+        let b = text.byte(i)
+        if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 { break i }
+        i = i + 1
+    }
 }
 
 priv fn is_ident_start(b: u8) -> bool {

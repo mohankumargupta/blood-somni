@@ -94,6 +94,32 @@ test "parses nested if blocks" {
     }
 }
 
+test "accepts labels after endif and else" {
+    let source = "#%if option(\"defmt\")\na\n#%endif defmt\n#%if option(\"alloc\")\nb\n#%else alloc\nc\n#%endif alloc\n"
+    let segments = scan(source, TemplateSyntax.toml())?
+    let nodes = parse_template(segments)?
+    assert nodes.len() == 2
+}
+
+test "parses include directives" {
+    let rust = TemplateSyntax.new("{{", "}}", "//%", Option.Some("//+"))
+    let source = "//%if option(\"embassy\")\n//%include \".template/partials/main_async.rs\"\n//%endif\n"
+    let segments = scan(source, rust)?
+    let nodes = parse_template(segments)?
+    assert nodes.len() == 1
+    match nodes[0] {
+        Node.If { branches, .. } => {
+            assert branches.len() == 1
+            assert branches[0].body.len() == 1
+            match branches[0].body[0] {
+                Node.Include { path, .. } => assert path == ".template/partials/main_async.rs",
+                _ => assert false,
+            }
+        }
+        _ => assert false,
+    }
+}
+
 test "rejects malformed template structures with locations" {
     let unknown = try {
         let segments = scan("#%when chip.riscv\n", TemplateSyntax.toml())?

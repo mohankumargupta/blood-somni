@@ -4,3 +4,85 @@ namespace blood_parser
 pub fn load_template(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     std.sys.Fs.read_text(path)?
 }
+
+/// Whether an include path stays inside the template root.
+pub fn is_safe_include_path(path: str) -> bool {
+    if path.len() == 0 { return false }
+    if path.starts_with("/") || path.starts_with("\\") { return false }
+    if path.len() >= 2 {
+        let first = path.byte(0)
+        let alpha = (first >= 65u8 && first <= 90u8) || (first >= 97u8 && first <= 122u8)
+        if alpha && path.byte(1) == 58u8 { return false }
+    }
+    let normalized = path.replace("\\", "/")
+    let parts = normalized.split("/")
+    for part in parts {
+        if part == ".." { return false }
+    }
+    true
+}
+
+/// Load an include path relative to the template root.
+pub fn load_include(root: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(std.path.join(root, path))?
+}
+
+/// Replace include nodes with the parsed contents of their partial files.
+pub fn expand_includes(
+    nodes: Vec<Node>,
+    root: str,
+    syntax: TemplateSyntax,
+) -> Vec<Node> needs { std.sys.Fs } fails { TemplateError, ScanError, RenderError, std.sys.IoError, std.Malformed } {
+    let result: Vec<Node> = []
+    for node in nodes {
+        let owned_node = node.clone()
+        match owned_node {
+            Node.Text(text) => result.push(Node.Text(text)),
+            Node.Emit { expression, at } => result.push(Node.Emit { expression, at }),
+            Node.Include { path, at } => {
+                if !is_safe_include_path(path) {
+                    fail RenderError.UnsafeInclude { at }
+                }
+                let source = load_include(root, path)?
+                let segments = scan(source, syntax)?
+                let included = parse_template(segments)?
+                let expanded = expand_includes(included, root, syntax)?
+                for item in expanded {
+                    result.push(item.clone())
+                }
+            }
+            Node.If { branches, otherwise, at } => {
+                let new_branches: Vec<Branch> = []
+                for branch in branches {
+                    let owned_branch = branch.clone()
+                    let body = expand_includes(owned_branch.body, root, syntax)?
+                    new_branches.push(Branch {
+                        condition: owned_branch.condition,
+                        body,
+                        at: owned_branch.at,
+                    })
+                }
+                let new_otherwise = expand_includes(otherwise, root, syntax)?
+                result.push(Node.If {
+                    branches: new_branches,
+                    otherwise: new_otherwise,
+                    at,
+                })
+            }
+        }
+    }
+    result
+}
+
+/// Load includes, then scan, parse, and render one template.
+pub fn render_template(
+    source: str,
+    context: Context,
+    root: str,
+    syntax: TemplateSyntax,
+) -> str needs { std.sys.Fs } fails { ScanError, TemplateError, RenderError, std.sys.IoError, std.Malformed } {
+    let segments = scan(source, syntax)?
+    let nodes = parse_template(segments)?
+    let expanded = expand_includes(nodes, root, syntax)?
+    render(expanded, context)?
+}

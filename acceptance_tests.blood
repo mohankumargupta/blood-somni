@@ -64,6 +64,7 @@ priv fn acceptance_context(
             rust_target: "xtensa-esp32-none-elf",
             xtensa: true,
             riscv: false,
+            soc_has_usb_device: false,
         }
     } else {
         Chip {
@@ -71,9 +72,15 @@ priv fn acceptance_context(
             rust_target: "riscv32imc-unknown-none-elf",
             xtensa: false,
             riscv: true,
+            soc_has_usb_device: true,
         }
     }
-    Context { chip, options }
+    Context {
+        chip,
+        options,
+        groups: Set.new<str>(),
+        values: Map.new<str, Value>(),
+    }
 }
 
 test "loads a template through the file service" {
@@ -133,6 +140,95 @@ target = "xtensa-esp32-none-elf"
 build-std = ["core"]
 "#
     assert output == expected
+}
+
+priv fn full_template_context(embassy: bool, probe_rs: bool, defmt: bool) -> Context {
+    let options = Set.new<str>()
+    let _ = options.insert("alloc")
+    let _ = options.insert("embedded-test")
+    let _ = options.insert("unstable-hal")
+    let _ = options.insert("wifi")
+    let _ = options.insert("ble-trouble")
+    if embassy {
+        let _ = options.insert("embassy")
+    }
+    if probe_rs {
+        let _ = options.insert("probe-rs")
+    }
+    if defmt {
+        let _ = options.insert("defmt")
+    }
+    let groups = Set.new<str>()
+    let _ = groups.insert("log-frontend")
+    let values = Map.new<str, Value>()
+    let _ = values.insert("project_name", Value.Text("demo"))
+    let _ = values.insert("generate_version", Value.Text("0.1.0"))
+    let _ = values.insert("generate_parameters", Value.Text("-o demo"))
+    let _ = values.insert("rust_toolchain", Value.Text("stable"))
+    let _ = values.insert("esp_hal_version_full", Value.Text("1.3.0"))
+    let _ = values.insert("reserved_gpio_code", Value.Text("let _ = peripherals.GPIO0;"))
+    let _ = values.insert("coding_agent_guidance_file", Value.Text("AGENTS.md"))
+    let _ = values.insert("has_reserved_pins", Value.Bool(true))
+    Context {
+        chip: Chip {
+            name: "esp32c3",
+            rust_target: "riscv32imc-unknown-none-elf",
+            xtensa: false,
+            riscv: true,
+            soc_has_usb_device: true,
+        },
+        options,
+        groups,
+        values,
+    }
+}
+
+priv fn template_syntax_for(path: str) -> TemplateSyntax {
+    if std.text.ends_with(path, ".rs") || std.text.ends_with(path, ".json") {
+        TemplateSyntax.new("{{", "}}", "//%", Option.Some("//+"))
+    } else if std.text.ends_with(path, ".lua") {
+        TemplateSyntax.new("{{", "}}", "--%", Option.Some("--+"))
+    } else {
+        TemplateSyntax.toml()
+    }
+}
+
+test "renders every template file that uses directives" {
+    provide { std.sys.Host } {
+        let root = "junk/esp-generate/template"
+        let files: Vec<str> = []
+        files.push("build.rs")
+        files.push(".cargo/config.toml")
+        files.push(".cargo/esp-config.toml")
+        files.push("Cargo.toml")
+        files.push("CODING_AGENT_GUIDANCE.md")
+        files.push("diagram.json")
+        files.push("Embed.toml")
+        files.push(".helix/languages.toml")
+        files.push(".nvim.lua")
+        files.push("rust-toolchain.toml")
+        files.push("src/bin/main.rs")
+        files.push(".template/partials/hello_test_async.rs")
+        files.push(".template/partials/hello_test_blocking.rs")
+        files.push(".template/partials/main_async.rs")
+        files.push(".template/partials/main_blocking.rs")
+        files.push("tests/hello_test.rs")
+        files.push(".vscode/extensions.json")
+        files.push(".vscode/launch.json")
+        files.push(".vscode/settings.json")
+        files.push(".zed/settings.json")
+
+        for path in files {
+            let source = load_template(std.path.join(root, path))?
+            let syntax = template_syntax_for(path)
+            let rich = render_template(source, full_template_context(true, true, true), root, syntax)?
+            assert rich.len() > 0
+            let source = load_template(std.path.join(root, path))?
+            let syntax = template_syntax_for(path)
+            let plain = render_template(source, full_template_context(false, false, false), root, syntax)?
+            assert plain.len() > 0
+        }
+    }
 }
 
 test "renders copied cargo config with fallback runner" {

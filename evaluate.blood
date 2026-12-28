@@ -1,5 +1,6 @@
 namespace blood_parser
 
+@derive(Eq, Show)
 pub enum Value {
     Text(str),
     Bool(bool),
@@ -11,6 +12,8 @@ pub enum RenderError {
     UnknownFunction { at: Location },
     ExpectedBool { at: Location },
     ExpectedText { at: Location },
+    UnsafeInclude { at: Location },
+    IncludeNotResolved { at: Location },
 }
 
 pub fn evaluate(
@@ -23,10 +26,68 @@ pub fn evaluate(
         Expression.Call { name, argument } => {
             if name == "option" {
                 Value.Bool(context.options.contains(argument))
+            } else if name == "group_selected" {
+                Value.Bool(context.groups.contains(argument))
             } else {
                 fail RenderError.UnknownFunction { at }
             }
         }
+        Expression.Text(text) => Value.Text(text.clone()),
+        Expression.Not(inner) => {
+            match evaluate(inner, context, at)? {
+                Value.Bool(flag) => Value.Bool(!flag),
+                Value.Text(_) => fail RenderError.ExpectedBool { at },
+            }
+        }
+        Expression.Binary { op, left, right } => {
+            evaluate_binary(op, left, right, context, at)?
+        }
+    }
+}
+
+priv fn evaluate_binary(
+    op: BinaryOp,
+    left: Expression,
+    right: Expression,
+    context: Context,
+    at: Location,
+) -> Value fails { RenderError } {
+    match op {
+        BinaryOp.Or => {
+            match evaluate(left, context, at)? {
+                                        Value.Bool(flag) => {
+                    if flag { return Value.Bool(true) }
+                    Value.Bool(expect_bool(evaluate(right, context, at)?, at)?)
+                }
+                Value.Text(_) => fail RenderError.ExpectedBool { at },
+            }
+        }
+        BinaryOp.And => {
+            match evaluate(left, context, at)? {
+                                        Value.Bool(flag) => {
+                    if !flag { return Value.Bool(false) }
+                    Value.Bool(expect_bool(evaluate(right, context, at)?, at)?)
+                }
+                Value.Text(_) => fail RenderError.ExpectedBool { at },
+            }
+        }
+        BinaryOp.Equal => {
+            let left_value = evaluate(left, context, at)?
+            let right_value = evaluate(right, context, at)?
+            Value.Bool(left_value == right_value)
+        }
+        BinaryOp.NotEqual => {
+            let left_value = evaluate(left, context, at)?
+            let right_value = evaluate(right, context, at)?
+            Value.Bool(left_value != right_value)
+        }
+    }
+}
+
+priv fn expect_bool(value: Value, at: Location) -> bool fails { RenderError } {
+    match value {
+        Value.Bool(flag) => flag,
+        Value.Text(_) => fail RenderError.ExpectedBool { at },
     }
 }
 
@@ -35,6 +96,12 @@ priv fn evaluate_field(
     context: Context,
     at: Location,
 ) -> Value fails { RenderError } {
+    if fields.len() == 1 {
+        match context_value(context, fields[0]) {
+            .Some(value) => return value,
+            .None => fail RenderError.UnknownField { at },
+        }
+    }
     if fields.len() != 2 { fail RenderError.UnknownField { at } }
     if fields[0] != "chip" { fail RenderError.UnknownField { at } }
     let field = fields[1]
@@ -42,5 +109,6 @@ priv fn evaluate_field(
     if field == "rust_target" { return Value.Text(context.chip.rust_target.clone()) }
     if field == "xtensa" { return Value.Bool(context.chip.xtensa) }
     if field == "riscv" { return Value.Bool(context.chip.riscv) }
+    if field == "soc_has_usb_device" { return Value.Bool(context.chip.soc_has_usb_device) }
     fail RenderError.UnknownField { at }
 }

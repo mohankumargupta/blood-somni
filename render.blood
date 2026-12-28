@@ -17,6 +17,7 @@ priv fn append_nodes(nodes: [Node], context: Context, mut output: str) fails { R
                     Value.Bool(_) => fail RenderError.ExpectedText { at },
                 }
             }
+            Node.Include { at, .. } => fail RenderError.IncludeNotResolved { at },
             Node.If { branches, otherwise, .. } => {
                 let matched = false
                 let branch_index = 0

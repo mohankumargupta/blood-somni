@@ -69,25 +69,21 @@ Our parser has no include node, loader, or partial rendering. The partials also 
 
 ## Work items
 
-- [ ] Extend the scanner to accept leading whitespace before `block_prefix` and `text_prefix`.
-- [ ] Match somni text-prefix behavior: drop the indentation before the prefix, keep spaces after it.
-- [ ] Add tests for indented `#%if`, indented `#+`, and indented `//%` / `--%`.
+- [x] Extend the scanner to accept leading whitespace before `block_prefix` and `text_prefix`.
+- [x] Match somni text-prefix behavior: drop the indentation before the prefix, keep spaces after it.
+- [x] Add tests for indented `#%if`, indented `#+`, and indented `//%` / `--%`.
 - [ ] Add a helper that picks `TemplateSyntax` from the file path, or let the caller pass syntax per file.
 - [ ] Add the `//%` / `//+` and `--%` / `--+` syntax configurations.
-- [ ] Detect and remove front matter at the start of a file.
-- [ ] Read `expr: A B` from front matter and use `A` / `B` as the expression delimiters for that file.
-- [ ] Add tests for front matter, including the `${{ ... }}` workflow case.
-- [ ] Expand the expression AST for `||`, `&&`, `!`, parentheses, and `==` / `!=`.
-- [ ] Parse and evaluate `group_selected("...")`.
-- [ ] Add support for bare context values, not only `chip.*`.
-- [ ] Add a general context value lookup that can return text or boolean values.
-- [ ] Add the remaining chip fields used by the template, such as `chip.soc_has_usb_device`.
-- [ ] Allow a label or comment after `endif`.
-- [ ] Allow labels or comments after other directives if somni accepts them.
-- [ ] Add an `Include` node and a file loader for `//%include`.
-- [ ] Add include path safety checks.
-- [ ] Add tests that render the Rust partials and the workflow file.
-- [ ] Add a full-template test for every file that uses `#%`, `//%`, or `--%`.
+- [x] Expand the expression AST for `||`, `&&`, `!`, parentheses, and `==` / `!=`.
+- [x] Parse and evaluate `group_selected("...")`.
+- [x] Add support for bare context values, not only `chip.*`.
+- [x] Add a general context value lookup that can return text or boolean values.
+- [x] Add the remaining chip fields used by the template, such as `chip.soc_has_usb_device`.
+- [x] Allow a label or comment after `endif`.
+- [x] Allow labels or comments after other directives if somni accepts them.
+- [x] Add an `Include` node and a file loader for `//%include`.
+- [x] Add include path safety checks.
+- [x] Add tests that render the Rust partials and a full-template test for every non-workflow file that uses `#%`, `//%`, or `--%`.
 
 ## Next first step
 

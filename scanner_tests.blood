@@ -51,6 +51,44 @@ test "scanner reads directives and strips text prefix" {
     assert segments[8].text == "endif"
 }
 
+test "scanner accepts leading whitespace and drops indentation before prefixes" {
+    let source = "a\n  #%if chip.riscv\n    #+    value\n  #%endif\n"
+    let segments = scan(source, TemplateSyntax.toml())?
+    assert segments.len() == 4
+    assert segments[0].kind == SegmentKind.Text
+    assert segments[0].text == "a\n"
+    assert segments[1].kind == SegmentKind.Directive
+    assert segments[1].text == "if chip.riscv"
+    assert segments[1].at.line == 2
+    assert segments[1].at.column == 3
+    assert segments[2].kind == SegmentKind.StrippedText
+    assert segments[2].text == "    value\n"
+    assert segments[3].kind == SegmentKind.Directive
+    assert segments[3].text == "endif"
+}
+
+test "scanner accepts indented rust and lua directives" {
+    let rust = TemplateSyntax.new("{{", "}}", "//%", Option.Some("//+"))
+    let source = "  //%if option(\"defmt\")\n    //+    info!(\"x\");\n  //%endif\n"
+    let segments = scan(source, rust)?
+    assert segments.len() == 3
+    assert segments[0].kind == SegmentKind.Directive
+    assert segments[0].text == "if option(\"defmt\")"
+    assert segments[1].kind == SegmentKind.StrippedText
+    assert segments[1].text == "    info!(\"x\");\n"
+    assert segments[2].kind == SegmentKind.Directive
+    assert segments[2].text == "endif"
+
+    let lua = TemplateSyntax.new("{{", "}}", "--%", Option.Some("--+"))
+    let source = "--%if chip.xtensa\n\t--+text\n--%endif\n"
+    let segments = scan(source, lua)?
+    assert segments.len() == 3
+    assert segments[0].kind == SegmentKind.Directive
+    assert segments[1].kind == SegmentKind.StrippedText
+    assert segments[1].text == "text\n"
+    assert segments[2].kind == SegmentKind.Directive
+}
+
 test "scanner reports an unterminated expression with location" {
     let failed = try {
         let _segments = scan("value = {{ chip.name", TemplateSyntax.toml())?

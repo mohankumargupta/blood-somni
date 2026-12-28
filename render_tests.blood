@@ -17,8 +17,11 @@ priv fn chip_context(
             rust_target: rust_target.clone(),
             xtensa,
             riscv,
+            soc_has_usb_device: true,
         },
         options,
+        groups: Set.new<str>(),
+        values: Map.new<str, Value>(),
     }
 }
 
@@ -55,6 +58,83 @@ test "selects else-if branches by chip fields" {
     let nodes = parse_template(segments)?
     let output = render(nodes, xtensa_context)?
     assert output == "xtensa\n"
+}
+
+test "evaluates boolean expressions, comparisons, groups, and bare values" {
+    let options = Set.new<str>()
+    let _ = options.insert("log")
+    let groups = Set.new<str>()
+    let _ = groups.insert("log-frontend")
+    let values = Map.new<str, Value>()
+    let _ = values.insert("project_name", Value.Text("demo"))
+    let _ = values.insert("has_reserved_pins", Value.Bool(true))
+    let context = Context {
+        chip: Chip {
+            name: "esp32c3",
+            rust_target: "riscv32imc-unknown-none-elf",
+            xtensa: false,
+            riscv: true,
+            soc_has_usb_device: true,
+        },
+        options,
+        groups,
+        values,
+    }
+    let source = "#%if option(\"log\") && group_selected(\"log-frontend\") && chip.name == \"esp32c3\" && has_reserved_pins\n{{ project_name }}\n#%endif\n#%if !option(\"probe-rs\") && (chip.name != \"esp32\" || chip.soc_has_usb_device)\nok\n#%endif\n"
+    let segments = scan(source, TemplateSyntax.toml())?
+    let nodes = parse_template(segments)?
+    let output = render(nodes, context)?
+    assert output == "demo\nok\n"
+}
+
+test "renders included rust partials and rejects unsafe include paths" {
+    provide { std.sys.MemFs } {
+        let partial = "//%if option(\"defmt\")\n//+defmt line\n//%else\nplain line\n//%endif defmt\n"
+        std.sys.Fs.make_dir_all("root/.template/partials")?
+        std.sys.write_text("root/.template/partials/main.rs", partial)?
+        let source = "//%if option(\"defmt\")\n//%include \".template/partials/main.rs\"\n//%endif\n"
+        let syntax = TemplateSyntax.new("{{", "}}", "//%", Option.Some("//+"))
+        let options = Set.new<str>()
+        let _ = options.insert("defmt")
+        let context = Context {
+            chip: Chip {
+                name: "esp32c3",
+                rust_target: "riscv32imc-unknown-none-elf",
+                xtensa: false,
+                riscv: true,
+                soc_has_usb_device: true,
+            },
+            options,
+            groups: Set.new<str>(),
+            values: Map.new<str, Value>(),
+        }
+        let output = render_template(source, context, "root", syntax)?
+        assert output == "defmt line\n"
+
+        let unsafe_source = "//%include \"../outside.rs\"\n"
+        let options = Set.new<str>()
+        let context = Context {
+            chip: Chip {
+                name: "esp32c3",
+                rust_target: "riscv32imc-unknown-none-elf",
+                xtensa: false,
+                riscv: true,
+                soc_has_usb_device: true,
+            },
+            options,
+            groups: Set.new<str>(),
+            values: Map.new<str, Value>(),
+        }
+        let unsafe_syntax = TemplateSyntax.new("{{", "}}", "//%", Option.Some("//+"))
+        let rejected = try {
+            let _output = render_template(unsafe_source, context, "root", unsafe_syntax)?
+            false
+        } catch {
+            RenderError.UnsafeInclude { .. } => true,
+            _ => false,
+        }
+        assert rejected
+    }
 }
 
 test "rejects invalid render values with locations" {

@@ -3,7 +3,7 @@ namespace blood_parser
 priv fn path_of(text: str) -> str fails { ExpressionError } {
     match parse_expression(text)? {
         Expression.Field(segments) => std.text.join(segments, "."),
-        Expression.Call { .. } => "",
+        _ => "",
     }
 }
 
@@ -28,6 +28,34 @@ test "parses registered function calls" {
         Expression.Call { name, argument } => {
             assert name == "option"
             assert argument == "stack-smashing-protection"
+        }
+        _ => assert false,
+    }
+}
+
+test "parses boolean operators, comparisons, parentheses, and group calls" {
+    let expression = parse_expression("option(\"log\") || (!option(\"probe-rs\") && (group_selected(\"log-frontend\") || chip.name == \"esp32\"))")?
+    match expression {
+        Expression.Binary { op, .. } => assert op == BinaryOp.Or,
+        _ => assert false,
+    }
+    let not_toolchain = parse_expression("!defmt")?
+    match not_toolchain {
+        Expression.Not(inner) => match inner {
+            Expression.Field(fields) => assert fields[0] == "defmt",
+            _ => assert false,
+        },
+        _ => assert false,
+    }
+    let comparison = parse_expression("chip.name != \"esp32\"")?
+    match comparison {
+        Expression.Binary { op, .. } => assert op == BinaryOp.NotEqual,
+        _ => assert false,
+    }
+    match parse_expression("group_selected(\"panic-handler\")")? {
+        Expression.Call { name, argument } => {
+            assert name == "group_selected"
+            assert argument == "panic-handler"
         }
         _ => assert false,
     }

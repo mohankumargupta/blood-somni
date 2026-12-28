@@ -10,12 +10,14 @@ pub enum Node {
     Text(str),
     Emit { expression: Expression, at: Location },
     If { branches: Vec<Branch>, otherwise: Vec<Node>, at: Location },
+    Include { path: str, at: Location },
 }
 
 @derive(Copy, Show)
 pub enum TemplateError {
     InvalidExpression { error: ExpressionError, at: Location },
     UnknownDirective { at: Location },
+    InvalidInclude { at: Location },
     UnexpectedElseIf { at: Location },
     UnexpectedElse { at: Location },
     UnexpectedEndif { at: Location },
@@ -60,6 +62,8 @@ priv enum DirectiveKind {
     ElseIf(str),
     Else,
     Endif,
+    Include(str),
+    InvalidInclude,
     Unknown,
 }
 
@@ -150,6 +154,12 @@ priv fn parse_nodes(segments: [Segment], mut index: u64) -> ParsedBlock fails { 
                     DirectiveKind.ElseIf(_) => break ParsedBlock { nodes, stop: Stop.ElseIf },
                     DirectiveKind.Else => break ParsedBlock { nodes, stop: Stop.Else },
                     DirectiveKind.Endif => break ParsedBlock { nodes, stop: Stop.Endif },
+                    DirectiveKind.Include(path) => {
+                        nodes.push(Node.Include { path, at: directive_at })
+                        index = index + 1
+                        continue
+                    }
+                    DirectiveKind.InvalidInclude => fail TemplateError.InvalidInclude { at: directive_at },
                     DirectiveKind.Unknown => fail TemplateError.UnknownDirective { at: directive_at },
                 }
             }
@@ -168,15 +178,42 @@ priv fn parse_condition(text: str, at: Location) -> Expression fails { TemplateE
 
 priv fn classify_directive(directive: str) -> DirectiveKind {
     let body = directive.trim()
-    if body == "endif" { return DirectiveKind.Endif }
-    if body == "else" { return DirectiveKind.Else }
-    if body == "if" { return DirectiveKind.If("") }
-    if body == "else if" { return DirectiveKind.ElseIf("") }
-    if std.text.starts_with(body, "if ") {
-        return DirectiveKind.If(body[3..].trim())
+    if body == "endif" || std.text.starts_with(body, "endif ") {
+        return DirectiveKind.Endif
     }
+    if body == "else if" { return DirectiveKind.ElseIf("") }
     if std.text.starts_with(body, "else if ") {
         return DirectiveKind.ElseIf(body[8..].trim())
     }
+    if body == "else" || std.text.starts_with(body, "else ") {
+        return DirectiveKind.Else
+    }
+    if body == "if" { return DirectiveKind.If("") }
+    if std.text.starts_with(body, "if ") {
+        return DirectiveKind.If(body[3..].trim())
+    }
+    if std.text.starts_with(body, "include ") {
+        match include_path(body[8..].trim()) {
+            .Some(path) => return DirectiveKind.Include(path),
+            .None => return DirectiveKind.InvalidInclude,
+        }
+    }
     DirectiveKind.Unknown
+}
+
+priv fn include_path(argument: str) -> Option<str> {
+    let len = argument.len()
+    if len < 2 || argument.byte(0) != 34u8 { return Option.None }
+    let i = 1
+    loop {
+        if i >= len { break Option.None }
+        if argument.byte(i) == 34u8 {
+            let rest = argument[i + 1..].trim()
+            if rest.len() != 0 && !std.text.starts_with(rest, "#") && !std.text.starts_with(rest, "//") {
+                break Option.None
+            }
+            break Option.Some(argument[1..i].clone())
+        }
+        i = i + 1
+    }
 }
