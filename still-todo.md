@@ -72,8 +72,8 @@ Our parser has no include node, loader, or partial rendering. The partials also 
 - [x] Extend the scanner to accept leading whitespace before `block_prefix` and `text_prefix`.
 - [x] Match somni text-prefix behavior: drop the indentation before the prefix, keep spaces after it.
 - [x] Add tests for indented `#%if`, indented `#+`, and indented `//%` / `--%`.
-- [ ] Add a helper that picks `TemplateSyntax` from the file path, or let the caller pass syntax per file.
-- [ ] Add the `//%` / `//+` and `--%` / `--+` syntax configurations.
+- [x] Add a helper that picks `TemplateSyntax` from the file path, or let the caller pass syntax per file.
+- [x] Add the `//%` / `//+` and `--%` / `--+` syntax configurations.
 - [x] Expand the expression AST for `||`, `&&`, `!`, parentheses, and `==` / `!=`.
 - [x] Parse and evaluate `group_selected("...")`.
 - [x] Add support for bare context values, not only `chip.*`.

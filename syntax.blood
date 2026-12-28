@@ -21,12 +21,43 @@ pub fn TemplateSyntax.new(
     }
 }
 
-/// Syntax for the TOML template example.
+/// Syntax for TOML, YAML, and Markdown template files.
 pub fn TemplateSyntax.toml() -> TemplateSyntax {
     TemplateSyntax {
         expression_start: "{{",
         expression_end: "}}",
         block_prefix: "#%",
         text_prefix: Option.Some("#+"),
+    }
+}
+
+/// Syntax for Rust and JSON template files.
+pub fn TemplateSyntax.rust() -> TemplateSyntax {
+    TemplateSyntax {
+        expression_start: "{{",
+        expression_end: "}}",
+        block_prefix: "//%",
+        text_prefix: Option.Some("//+"),
+    }
+}
+
+/// Syntax for Lua template files.
+pub fn TemplateSyntax.lua() -> TemplateSyntax {
+    TemplateSyntax {
+        expression_start: "{{",
+        expression_end: "}}",
+        block_prefix: "--%",
+        text_prefix: Option.Some("--+"),
+    }
+}
+
+/// Pick the template syntax from the file path.
+pub fn TemplateSyntax.for_path(path: str) -> TemplateSyntax {
+    if std.text.ends_with(path, ".rs") || std.text.ends_with(path, ".json") {
+        TemplateSyntax.rust()
+    } else if std.text.ends_with(path, ".lua") {
+        TemplateSyntax.lua()
+    } else {
+        TemplateSyntax.toml()
     }
 }

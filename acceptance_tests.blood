@@ -183,16 +183,6 @@ priv fn full_template_context(embassy: bool, probe_rs: bool, defmt: bool) -> Con
     }
 }
 
-priv fn template_syntax_for(path: str) -> TemplateSyntax {
-    if std.text.ends_with(path, ".rs") || std.text.ends_with(path, ".json") {
-        TemplateSyntax.new("{{", "}}", "//%", Option.Some("//+"))
-    } else if std.text.ends_with(path, ".lua") {
-        TemplateSyntax.new("{{", "}}", "--%", Option.Some("--+"))
-    } else {
-        TemplateSyntax.toml()
-    }
-}
-
 test "renders every template file that uses directives" {
     provide { std.sys.Host } {
         let root = "junk/esp-generate/template"
@@ -220,11 +210,11 @@ test "renders every template file that uses directives" {
 
         for path in files {
             let source = load_template(std.path.join(root, path))?
-            let syntax = template_syntax_for(path)
+            let syntax = TemplateSyntax.for_path(path)
             let rich = render_template(source, full_template_context(true, true, true), root, syntax)?
             assert rich.len() > 0
             let source = load_template(std.path.join(root, path))?
-            let syntax = template_syntax_for(path)
+            let syntax = TemplateSyntax.for_path(path)
             let plain = render_template(source, full_template_context(false, false, false), root, syntax)?
             assert plain.len() > 0
         }

@@ -9,6 +9,35 @@ test "TOML template syntax is configured" {
     assert text_prefix == "#+"
 }
 
+test "Rust and JSON template syntax is configured" {
+    let syntax = TemplateSyntax.rust()
+    assert syntax.expression_start == "{{"
+    assert syntax.expression_end == "}}"
+    assert syntax.block_prefix == "//%"
+    let text_prefix = syntax.text_prefix ?? ""
+    assert text_prefix == "//+"
+}
+
+test "Lua template syntax is configured" {
+    let syntax = TemplateSyntax.lua()
+    assert syntax.expression_start == "{{"
+    assert syntax.expression_end == "}}"
+    assert syntax.block_prefix == "--%"
+    let text_prefix = syntax.text_prefix ?? ""
+    assert text_prefix == "--+"
+}
+
+test "template syntax is picked from the file path" {
+    let rust = TemplateSyntax.for_path("src/bin/main.rs")
+    assert rust.block_prefix == "//%"
+    let json = TemplateSyntax.for_path(".vscode/settings.json")
+    assert json.block_prefix == "//%"
+    let lua = TemplateSyntax.for_path(".nvim.lua")
+    assert lua.block_prefix == "--%"
+    let toml = TemplateSyntax.for_path(".cargo/config.toml")
+    assert toml.block_prefix == "#%"
+}
+
 test "text prefix is optional" {
     let syntax = TemplateSyntax.new("{{", "}}", "//%", Option.None)
     assert syntax.block_prefix == "//%"
